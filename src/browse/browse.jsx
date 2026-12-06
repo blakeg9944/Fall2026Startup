@@ -1,20 +1,12 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { getPlacesByIds } from '../data/places';
-import { getReviews } from '../data/reviewStore';
+import { applyReviewEvent, getReviews } from '../data/reviewStore';
+import { subscribe } from '../data/liveSocket';
 import { badgeClass, formatRating, summarize } from '../data/stats';
-import { timeAgo } from '../timeAgo';
+import { TimeAgo } from '../timeAgo';
 import { ReviewMap } from './reviewMap';
 import './browse.css';
-
-const fakeUsers = ['user_42', 'provo_foodie', 'celiac_sarah', 'glutenfree_mom3', 'mtn_biker_dave', 'byu_student'];
-
-// Stands in for a message arriving over the WebSocket when anyone posts a review
-function fakeReviewEvent(places) {
-  const user = fakeUsers[Math.floor(Math.random() * fakeUsers.length)];
-  const place = places[Math.floor(Math.random() * places.length)];
-  return { id: crypto.randomUUID(), text: `${user} reviewed ${place.name}`, time: Date.now() };
-}
 
 export function Browse() {
   const [reviews, setReviews] = React.useState([]);
@@ -22,9 +14,22 @@ export function Browse() {
   const [activity, setActivity] = React.useState([]);
   const [placesFailed, setPlacesFailed] = React.useState(false);
 
-  // Load the reviews once, when the page opens
+  // Load the reviews when the page opens, and listen for changes while it is open.
+  // The socket's onOpen also runs after a reconnect, which reloads anything that changed while the connection was down.
   React.useEffect(() => {
     getReviews().then(setReviews);
+    return subscribe({
+      onOpen: () => getReviews().then(setReviews),
+      onMessage: (message) => {
+        if (message.type !== 'review') return;
+        setReviews((previous) => applyReviewEvent(previous, message));
+        // Only a brand new review goes in the feed. Edits and deletes just change the table.
+        if (message.action === 'created') {
+          const { id, userName, restaurantId } = message.review;
+          setActivity((previous) => [{ id, userName, restaurantId, time: Date.now() }, ...previous].slice(0, 5));
+        }
+      },
+    });
   }, []);
 
   // Look up the restaurants that have reviews. The key is the list of place IDs, so it only runs when a new restaurant appears.
@@ -46,19 +51,6 @@ export function Browse() {
     };
   }, [placeIds]);
 
-  // Mock WebSocket: a fake review event arrives every 5 seconds, and the feed keeps the newest 5.
-  // The cleanup stops the timer when the user leaves the page.
-  // It starts once the restaurants have loaded, because the fake events name a random restaurant.
-  React.useEffect(() => {
-    if (places.length === 0) {
-      return;
-    }
-    const timer = setInterval(() => {
-      setActivity((previous) => [fakeReviewEvent(places), ...previous].slice(0, 5));
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [places]);
-
   // One row per restaurant that has at least one review, best rated first.
   // Worked out on every render, so a new or deleted review changes the table.
   const rows = places
@@ -66,7 +58,7 @@ export function Browse() {
     .filter((row) => row.summary.count > 0)
     .sort((a, b) => b.summary.rating - a.summary.rating);
 
-  // Memoized so the map only redraws its pins when the places or reviews change, not on every fake activity tick
+  // Memoized so the map only redraws its pins when the places or reviews change, not every time a live activity item arrives
   const mapPlaces = React.useMemo(() => places.filter((place) => reviews.some((review) => review.restaurantId === place.id)), [places, reviews]);
 
   return (
@@ -130,7 +122,6 @@ export function Browse() {
 
         <section className="gg-card" id="recent-activity">
           <h3>Recent activity</h3>
-          {/* Mocked with setInterval until the WebSocket service exists */}
           {activity.length === 0 ? (
             <p className="feed-empty">Waiting for activity...</p>
           ) : (
@@ -138,8 +129,8 @@ export function Browse() {
               {activity.map((event) => (
                 <li key={event.id}>
                   <span>
-                    {event.text}
-                    <time className="feed-time">{timeAgo(event.time)}</time>
+                    {event.userName} reviewed {places.find((place) => place.id === event.restaurantId)?.name ?? 'a restaurant'}
+                    <TimeAgo time={event.time} />
                   </span>
                 </li>
               ))}

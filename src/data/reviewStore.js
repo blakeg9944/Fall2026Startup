@@ -31,6 +31,16 @@ export async function deleteReview(id) {
   await writeJson(`/api/reviews/${encodeURIComponent(id)}`, 'DELETE');
 }
 
+// Applies a review message from the WebSocket to a list of reviews and returns the new list.
+// The message is { action: 'created' | 'updated' | 'deleted', review }. A review that is already in the list is replaced
+// instead of added again, so a message that arrives twice (or one that races with a page load) can't show a review twice.
+export function applyReviewEvent(reviews, { action, review }) {
+  if (action === 'deleted') {
+    return reviews.filter((item) => item.id !== review.id);
+  }
+  return reviews.some((item) => item.id === review.id) ? reviews.map((item) => (item.id === review.id ? review : item)) : [...reviews, review];
+}
+
 async function readJson(url) {
   try {
     const response = await fetch(url);
