@@ -5,6 +5,7 @@ const uuid = require('uuid');
 const googleConfig = require('./googleConfig.json');
 const { searchPlaces, getPlaceDetails } = require('./googlePlaces');
 const { connect, users, reviews } = require('./database');
+const { peerProxy } = require('./peerProxy');
 
 // The Google key stays on the server. It is gitignored like dbConfig.json, and the browser only ever talks to /api/places.
 // Warn at startup so a missing key shows up in the logs right away instead of as a failed search later.
@@ -277,9 +278,11 @@ app.use((_req, res) => {
 // Connect first, and exit instead of listening if the database is unreachable
 connect()
   .then(() => {
-    app.listen(port, () => {
+    const httpService = app.listen(port, () => {
       console.log(`GlutenGuard service listening on port ${port}`);
     });
+    // WebSocket connections arrive on the same port as the HTTP requests
+    peerProxy(httpService);
   })
   .catch((ex) => {
     console.log(ex.message);
