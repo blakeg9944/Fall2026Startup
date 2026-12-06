@@ -22,6 +22,28 @@ function peerProxy(httpServer) {
       socket.isAlive = true;
     });
 
+    // A browser says which restaurant page it has open with { type: 'view', restaurantId }.
+    // restaurantId is null when it leaves the page. Anything else is ignored.
+    socket.on('message', (data) => {
+      const message = parseMessage(data);
+      if (message?.type !== 'view') return;
+      const { restaurantId } = message;
+      if (restaurantId !== null && !isPlaceId(restaurantId)) return;
+
+      const previous = socket.restaurantId;
+      socket.restaurantId = restaurantId;
+      // The restaurant it left has one fewer viewer, and the one it joined has one more
+      if (previous && previous !== restaurantId) {
+        announceViewers(previous);
+      }
+      announceViewers(restaurantId);
+    });
+
+    // A closed socket no longer counts, so everyone still on that restaurant's page hears the new number
+    socket.on('close', () => {
+      announceViewers(socket.restaurantId);
+    });
+
     // Without a listener, one bad message (too big, or malformed) would crash the whole service
     socket.on('error', (err) => {
       console.log(`WebSocket error: ${err.message}`);
@@ -42,6 +64,31 @@ function peerProxy(httpServer) {
   }, heartbeatMs);
 
   socketServer.on('close', () => clearInterval(heartbeat));
+}
+
+// Messages from browsers are JSON, but nothing stops a client from sending something else
+function parseMessage(data) {
+  try {
+    return JSON.parse(data.toString());
+  } catch {
+    return null;
+  }
+}
+
+// Google place IDs are short strings. The limit keeps a client from filling memory with a huge "restaurant".
+function isPlaceId(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 200;
+}
+
+// Tells everyone looking at a restaurant how many people are looking at it, themselves included.
+// Browsers on other pages don't need to hear about it.
+function announceViewers(restaurantId) {
+  if (!restaurantId) return;
+  const viewers = [...socketServer.clients].filter((socket) => socket.readyState === WebSocket.OPEN && socket.restaurantId === restaurantId);
+  const text = JSON.stringify({ type: 'viewers', restaurantId, count: viewers.length });
+  for (const socket of viewers) {
+    socket.send(text);
+  }
 }
 
 // Sends a message to every connected browser. Messages are JSON objects with a type.
