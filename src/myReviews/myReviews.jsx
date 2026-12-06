@@ -1,18 +1,11 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { getPlacesByIds } from '../data/places';
-import { deleteReview, getReviewsByUser } from '../data/reviewStore';
+import { applyReviewEvent, deleteReview, getReviewsByUser } from '../data/reviewStore';
+import { subscribe } from '../data/liveSocket';
 import { badgeClass, formatRating, reviewRating } from '../data/stats';
-import { timeAgo } from '../timeAgo';
+import { TimeAgo } from '../timeAgo';
 import './myReviews.css';
-
-// Stands in for a notification arriving over the WebSocket, about one of the user's own reviews
-function fakeNotification(review, placeName) {
-  const name = placeName ?? 'a restaurant';
-  const people = 1 + Math.floor(Math.random() * 4);
-  const text = Math.random() < 0.5 ? `${people} ${people === 1 ? 'person' : 'people'} marked your ${name} review helpful` : `Someone replied to your ${name} review`;
-  return { id: crypto.randomUUID(), text, time: Date.now() };
-}
 
 export function MyReviews({ userName, onLogout }) {
   const [reviews, setReviews] = React.useState([]);
@@ -60,19 +53,27 @@ export function MyReviews({ userName, onLogout }) {
     };
   }, [userName]);
 
-  // Mock WebSocket: every few seconds a notification arrives about one of the user's reviews.
-  // It restarts when the list changes, so deleted reviews stop getting notifications.
-  // The cleanup stops the timer when the user leaves the page.
+  // Listen for review changes while this page is open.
+  // Someone else's new review at a restaurant this user has reviewed becomes a notification.
+  // The user's own reviews are kept in step too, so a review written or edited in another tab shows up here.
+  // The key is the list of restaurants, so it listens again when the user reviews a new place, and deleted reviews stop notifying.
   React.useEffect(() => {
-    if (reviews.length === 0) {
+    if (!userName) {
       return;
     }
-    const timer = setInterval(() => {
-      const review = reviews[Math.floor(Math.random() * reviews.length)];
-      setNotifications((previous) => [fakeNotification(review, placeName(review.restaurantId)), ...previous].slice(0, 5));
-    }, 6000);
-    return () => clearInterval(timer);
-  }, [reviews, places]);
+    const reviewedIds = placeIds.split(',');
+    return subscribe({
+      onMessage: (message) => {
+        if (message.type !== 'review') return;
+        const { id, userName: author, restaurantId } = message.review;
+        if (author === userName) {
+          setReviews((previous) => applyReviewEvent(previous, message));
+        } else if (message.action === 'created' && reviewedIds.includes(restaurantId)) {
+          setNotifications((previous) => [{ id, userName: author, restaurantId, time: Date.now() }, ...previous].slice(0, 5));
+        }
+      },
+    });
+  }, [userName, placeIds]);
 
   async function remove(review, placeName) {
     if (!window.confirm(`Delete your review of ${placeName}? This can't be undone.`)) {
@@ -133,23 +134,22 @@ export function MyReviews({ userName, onLogout }) {
         </section>
 
         <section className="gg-card" id="replies">
-          <h3>Replies to your reviews</h3>
-          {/* Mocked with setInterval until the WebSocket service exists */}
+          <h3>New reviews where you've reviewed</h3>
           {notifications.length === 0 ? (
-            <p className="feed-empty">No notifications yet.</p>
+            <p className="feed-empty">No one has reviewed your restaurants since you opened this page.</p>
           ) : (
             <ul className="live-feed">
               {notifications.map((notification) => (
                 <li key={notification.id}>
                   <span>
-                    {notification.text}
-                    <time className="feed-time">{timeAgo(notification.time)}</time>
+                    {notification.userName} reviewed {placeName(notification.restaurantId) ?? 'a restaurant you reviewed'}
+                    <TimeAgo time={notification.time} />
                   </span>
                 </li>
               ))}
             </ul>
           )}
-          <p className="placeholder-note">These notifications arrive in real time over a WebSocket.</p>
+          <p className="placeholder-note">New reviews at the restaurants you've reviewed arrive here in real time over a WebSocket.</p>
         </section>
 
         <section className="gg-card" id="review-history">
