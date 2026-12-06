@@ -5,7 +5,7 @@ const uuid = require('uuid');
 const googleConfig = require('./googleConfig.json');
 const { searchPlaces, getPlaceDetails } = require('./googlePlaces');
 const { connect, users, reviews } = require('./database');
-const { peerProxy } = require('./peerProxy');
+const { peerProxy, broadcast } = require('./peerProxy');
 
 // The Google key stays on the server. It is gitignored like dbConfig.json, and the browser only ever talks to /api/places.
 // Warn at startup so a missing key shows up in the logs right away instead of as a failed search later.
@@ -180,6 +180,8 @@ apiRouter.post('/reviews', verifyAuth, async (req, res) => {
   };
   // insertOne adds an _id to the object it is given, so send back a copy that doesn't have one
   await reviews.insertOne({ ...review });
+  // Reviews are public, so every connected browser gets the whole review. The browsers decide which ones they care about.
+  broadcast({ type: 'review', action: 'created', review });
   res.send(review);
 });
 
@@ -198,7 +200,9 @@ apiRouter.put('/reviews/:id', verifyAuth, async (req, res) => {
   }
 
   await reviews.updateOne({ id: review.id }, { $set: fields });
-  res.send({ ...review, ...fields });
+  const updated = { ...review, ...fields };
+  broadcast({ type: 'review', action: 'updated', review: updated });
+  res.send(updated);
 });
 
 apiRouter.delete('/reviews/:id', verifyAuth, async (req, res) => {
@@ -211,6 +215,7 @@ apiRouter.delete('/reviews/:id', verifyAuth, async (req, res) => {
   }
 
   await reviews.deleteOne({ id: review.id });
+  broadcast({ type: 'review', action: 'deleted', review });
   res.status(204).end();
 });
 

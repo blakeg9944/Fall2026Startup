@@ -1,4 +1,4 @@
-const { WebSocketServer } = require('ws');
+const { WebSocketServer, WebSocket } = require('ws');
 
 // How often to check that every connection is still alive
 const heartbeatMs = 10000;
@@ -6,10 +6,13 @@ const heartbeatMs = 10000;
 // Browsers only ever send this service small JSON messages, so anything bigger is refused
 const maxMessageBytes = 1024;
 
+// Set by peerProxy, so the rest of the service can push messages without holding on to the server
+let socketServer;
+
 // Adds a WebSocket server to the HTTP server that Express is already using, so both share one port.
 // Only upgrade requests for /ws become WebSocket connections.
 function peerProxy(httpServer) {
-  const socketServer = new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: maxMessageBytes });
+  socketServer = new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: maxMessageBytes });
 
   socketServer.on('connection', (socket) => {
     socket.isAlive = true;
@@ -41,4 +44,16 @@ function peerProxy(httpServer) {
   socketServer.on('close', () => clearInterval(heartbeat));
 }
 
-module.exports = { peerProxy };
+// Sends a message to every connected browser. Messages are JSON objects with a type.
+function broadcast(message) {
+  if (!socketServer) return;
+  const text = JSON.stringify(message);
+  for (const socket of socketServer.clients) {
+    // A socket that is still connecting or already closing can't be sent to
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(text);
+    }
+  }
+}
+
+module.exports = { peerProxy, broadcast };
