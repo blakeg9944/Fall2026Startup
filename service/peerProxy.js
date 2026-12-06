@@ -26,6 +26,10 @@ function peerProxy(httpServer) {
     // restaurantId is null when it leaves the page. Anything else is ignored.
     socket.on('message', (data) => {
       const message = parseMessage(data);
+      if (message?.type === 'writing') {
+        announceWriting(socket, message.restaurantId);
+        return;
+      }
       if (message?.type !== 'view') return;
       const { restaurantId } = message;
       if (restaurantId !== null && !isPlaceId(restaurantId)) return;
@@ -66,6 +70,9 @@ function peerProxy(httpServer) {
   socketServer.on('close', () => clearInterval(heartbeat));
 }
 
+// A browser can announce that it is writing a review at most this often, so nobody can flood a restaurant's feed
+const writingCooldownMs = 15000;
+
 // Messages from browsers are JSON, but nothing stops a client from sending something else
 function parseMessage(data) {
   try {
@@ -88,6 +95,23 @@ function announceViewers(restaurantId) {
   const text = JSON.stringify({ type: 'viewers', restaurantId, count: viewers.length });
   for (const socket of viewers) {
     socket.send(text);
+  }
+}
+
+// Tells everyone looking at a restaurant that someone started a review there, except the person writing it.
+// The message carries no name. The WebSocket doesn't know who is logged in (the login cookie only goes to /api), so it says "someone".
+function announceWriting(writer, restaurantId) {
+  if (!isPlaceId(restaurantId)) return;
+
+  const now = Date.now();
+  if (writer.lastWriting && now - writer.lastWriting < writingCooldownMs) return;
+  writer.lastWriting = now;
+
+  const text = JSON.stringify({ type: 'writing', restaurantId });
+  for (const socket of socketServer.clients) {
+    if (socket !== writer && socket.readyState === WebSocket.OPEN && socket.restaurantId === restaurantId) {
+      socket.send(text);
+    }
   }
 }
 

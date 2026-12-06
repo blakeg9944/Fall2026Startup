@@ -69,6 +69,9 @@ export function Restaurant({ userName }) {
         if (message.type === 'viewers' && message.restaurantId === id) {
           setViewers(message.count);
         }
+        if (message.type === 'writing' && message.restaurantId === id) {
+          setEvents((previous) => [{ id: crypto.randomUUID(), text: 'Someone started writing a review', time: Date.now() }, ...previous].slice(0, 5));
+        }
         if (message.type === 'review' && message.review.restaurantId === id) {
           setReviews((previous) => applyReviewEvent(previous, message));
           if (message.action === 'created') {

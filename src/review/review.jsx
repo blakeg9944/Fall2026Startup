@@ -2,6 +2,7 @@ import React from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { getPlaceDetails } from '../data/places';
 import { addReview, getReview, updateReview } from '../data/reviewStore';
+import { subscribe, send } from '../data/liveSocket';
 import { staffAnswer } from '../data/stats';
 import './review.css';
 
@@ -74,6 +75,24 @@ export function Review({ userName }) {
       ignore = true;
     };
   }, [id]);
+
+  // Tell the people looking at this restaurant that a review is being written. Editing an old review doesn't count.
+  // onOpen sends it once the connection is ready, which also covers a page that was opened straight from a link.
+  const placeId = place?.id;
+  React.useEffect(() => {
+    if (!userName || !placeId || editId) {
+      return;
+    }
+    let announced = false;
+    return subscribe({
+      onOpen: () => {
+        if (!announced) {
+          announced = true;
+          send({ type: 'writing', restaurantId: placeId });
+        }
+      },
+    });
+  }, [userName, placeId, editId]);
 
   // One object holds every field, so the whole form can be saved as a review later.
   // Kitchen answers start on "unsure" so a review never claims something the user didn't pick.
