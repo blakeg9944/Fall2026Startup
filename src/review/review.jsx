@@ -312,7 +312,7 @@ export function Review({ userName }) {
         </div>
       </form>
 
-      <p className="placeholder-note">Submitted reviews are saved by the GlutenGuard service. Broadcasting them to everyone viewing this restaurant will come with WebSockets.</p>
+      <p className="placeholder-note">Submitted reviews are saved by the GlutenGuard service and pushed over a WebSocket to everyone viewing this restaurant.</p>
     </main>
   );
 }

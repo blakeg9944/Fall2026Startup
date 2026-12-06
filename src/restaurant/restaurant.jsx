@@ -265,7 +265,7 @@ export function Restaurant({ userName }) {
               </table>
             </div>
           )}
-          <p className="placeholder-note">Reviews are loaded from the GlutenGuard service when this page opens.</p>
+          <p className="placeholder-note">Reviews load from the GlutenGuard service when this page opens, then update live as people post, edit, or delete them.</p>
         </section>
       </div>
     </main>
