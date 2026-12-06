@@ -31,6 +31,22 @@ export async function deleteReview(id) {
   await writeJson(`/api/reviews/${encodeURIComponent(id)}`, 'DELETE');
 }
 
+// Largest photo the service accepts, and the types it accepts. The service checks both again, so these only give quick feedback.
+export const maxPhotoBytes = 2 * 1024 * 1024;
+export const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
+
+// Attaches a photo to a review, replacing the one it has. Returns the updated review.
+export async function uploadPhoto(reviewId, file) {
+  // The browser sets the multipart Content-Type itself, because it has to include the boundary between the fields
+  const body = new FormData();
+  body.append('photo', file);
+  return sendRequest(`/api/reviews/${encodeURIComponent(reviewId)}/photo`, { method: 'PUT', body });
+}
+
+export async function removePhoto(reviewId) {
+  await sendRequest(`/api/reviews/${encodeURIComponent(reviewId)}/photo`, { method: 'DELETE' });
+}
+
 // Applies a review message from the WebSocket to a list of reviews and returns the new list.
 // The message is { action: 'created' | 'updated' | 'deleted', review }. A review that is already in the list is replaced
 // instead of added again, so a message that arrives twice (or one that races with a page load) can't show a review twice.
@@ -52,13 +68,17 @@ async function readJson(url) {
 }
 
 async function writeJson(url, method, body) {
+  return sendRequest(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
+  });
+}
+
+async function sendRequest(url, options) {
   let response;
   try {
-    response = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: body && JSON.stringify(body),
-    });
+    response = await fetch(url, options);
   } catch {
     throw new Error('Could not reach the server. Please try again.');
   }

@@ -104,3 +104,16 @@
   color: var(--gg-green-dark);
   font-weight: 600;
 }
+
+/* The photo a review already has, shown above the file picker when editing */
+.current-photo {
+  margin-bottom: var(--space-3);
+}
+
+.current-photo img {
+  display: block;
+  max-width: 12rem;
+  max-height: 9rem;
+  border-radius: var(--gg-radius);
+  margin-bottom: var(--space-2);
+}

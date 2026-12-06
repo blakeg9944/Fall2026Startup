@@ -1,7 +1,7 @@
 import React from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { getPlaceDetails } from '../data/places';
-import { addReview, getReview, updateReview } from '../data/reviewStore';
+import { addReview, getReview, maxPhotoBytes, photoTypes, removePhoto, updateReview, uploadPhoto } from '../data/reviewStore';
 import { subscribe, send } from '../data/liveSocket';
 import { staffAnswer } from '../data/stats';
 import './review.css';
@@ -52,6 +52,8 @@ function ConfidenceQuestion({ field, question, value, onChange, options = confid
 export function Review({ userName }) {
   const { id } = useParams();
   const navigate = useNavigate();
+  // A message passed along by the navigation that brought us here, used when a review was saved but its photo wasn't
+  const notice = useLocation().state?.notice;
   // /review/:id?edit=<reviewId> edits an existing review instead of writing a new one
   const [searchParams] = useSearchParams();
   const editId = searchParams.get('edit');
@@ -116,6 +118,13 @@ export function Review({ userName }) {
   // The review being edited: undefined while it loads, null if there isn't one
   const [existing, setExisting] = React.useState(undefined);
   const [saveError, setSaveError] = React.useState('');
+  // The photo chosen on this visit. It is sent after the review is saved, because the service needs the review's id.
+  const [photo, setPhoto] = React.useState(null);
+  const [photoError, setPhotoError] = React.useState('');
+  const [removeExisting, setRemoveExisting] = React.useState(false);
+  // True from the click on Save until the service has answered, so a double click can't save the review twice
+  const [saving, setSaving] = React.useState(false);
+  const photoInput = React.useRef(null);
 
   // Load the saved review and fill the form with it, and again if the review being edited changes
   React.useEffect(() => {
@@ -140,25 +149,67 @@ export function Review({ userName }) {
     };
   }, [editId]);
 
+  // The photo the review has now, if any. A review has at most one.
+  const existingPhoto = existing?.photos?.[0];
+
   // Only the author can edit a review, and only from its own restaurant's URL
   const canEdit = existing && place && existing.userName === userName && existing.restaurantId === place.id;
 
+  // Checks the chosen file right away, so a bad one is explained before anything is sent
+  function choosePhoto(e) {
+    const file = e.target.files[0];
+    setPhotoError('');
+    setPhoto(null);
+    if (!file) {
+      return;
+    }
+    if (!photoTypes.includes(file.type)) {
+      setPhotoError('Photos must be JPEG, PNG, or WebP images.');
+    } else if (file.size > maxPhotoBytes) {
+      setPhotoError('That photo is too large. The limit is 2 MB.');
+    } else {
+      setPhoto(file);
+      return;
+    }
+    // Clear the file input so it doesn't still show the rejected file
+    photoInput.current.value = '';
+  }
+
+  // The review and its photo are two requests: the photo needs the review's id, which the service makes when the review is saved
   async function submit(e) {
     e.preventDefault();
     setSaveError('');
+    setSaving(true);
+
+    let saved;
     try {
-      if (editId) {
-        // The service keeps the review's id, author, date, and photos as they were
-        await updateReview(editId, form);
-        navigate('/my-reviews');
-      } else {
-        // The service adds the review's id, author, and date. Photos are not saved yet.
-        await addReview({ restaurantId: place.id, ...form });
-        navigate(`/restaurant/${place.id}`);
-      }
+      // The service adds a new review's id, author, and date, and keeps an edited review's as they were
+      saved = editId ? await updateReview(editId, form) : await addReview({ restaurantId: place.id, ...form });
     } catch (err) {
       setSaveError(err.message);
+      setSaving(false);
+      return;
     }
+
+    try {
+      if (photo) {
+        await uploadPhoto(saved.id, photo);
+      } else if (editId && removeExisting && existing.photos.length > 0) {
+        await removePhoto(saved.id);
+      }
+    } catch (err) {
+      setSaving(false);
+      const message = `Your review was saved, but its photo wasn't: ${err.message}`;
+      if (editId) {
+        setSaveError(`${message} Save again to retry.`);
+      } else {
+        // The review exists now, so go to its edit form. Saving the form again would write a second review.
+        navigate(`/review/${place.id}?edit=${saved.id}`, { replace: true, state: { notice: `${message} Choose the photo again and save to retry.` } });
+      }
+      return;
+    }
+
+    navigate(editId ? '/my-reviews' : `/restaurant/${place.id}`);
   }
 
   if (loadFailed) {
@@ -292,19 +343,41 @@ export function Review({ userName }) {
           </div>
 
           <label htmlFor="photo" className="form-label">
-            Add a photo of the menu or your meal
+            {existingPhoto ? 'Replace the photo' : 'Add a photo of the menu or your meal'}
           </label>
-          <input className="form-control" type="file" id="photo" name="photo" accept="image/*" />
+          {existingPhoto && !photo && (
+            <div className="current-photo">
+              <img src={existingPhoto.src} alt={existingPhoto.alt} />
+              <div className="form-check">
+                <input className="form-check-input" type="checkbox" id="remove-photo" checked={removeExisting} onChange={(e) => setRemoveExisting(e.target.checked)} />
+                <label className="form-check-label" htmlFor="remove-photo">
+                  Remove this photo when I save
+                </label>
+              </div>
+            </div>
+          )}
+          <input ref={photoInput} className="form-control" type="file" id="photo" name="photo" accept={photoTypes.join(',')} onChange={choosePhoto} />
+          <div className="form-text">JPEG, PNG, or WebP, up to 2 MB.</div>
+          {photoError && (
+            <p className="text-danger" role="alert">
+              {photoError}
+            </p>
+          )}
         </fieldset>
 
+        {notice && (
+          <p className="text-danger" role="alert">
+            {notice}
+          </p>
+        )}
         {saveError && (
           <p className="text-danger" role="alert">
             {saveError}
           </p>
         )}
         <div className="button-row">
-          <button type="submit" className="btn btn-success" disabled={!form.rating || !form.celiac || !form.sensitive}>
-            {editId ? 'Save changes' : 'Submit review'}
+          <button type="submit" className="btn btn-success" disabled={saving || !form.rating || !form.celiac || !form.sensitive}>
+            {saving ? 'Saving...' : editId ? 'Save changes' : 'Submit review'}
           </button>
           <Link className="btn btn-outline-secondary" to={editId ? '/my-reviews' : `/restaurant/${place.id}`}>
             Cancel
