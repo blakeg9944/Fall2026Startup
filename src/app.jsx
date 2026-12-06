@@ -9,6 +9,7 @@ import { Restaurant } from './restaurant/restaurant';
 import { Review } from './review/review';
 import { MyReviews } from './myReviews/myReviews';
 import { getCurrentUser, logout as logoutRequest } from './data/userStore';
+import { connect } from './data/liveSocket';
 
 export default function App() {
   // The service remembers who is logged in with a cookie. The frontend only keeps the name it shows.
@@ -21,6 +22,11 @@ export default function App() {
       setUserName(name);
       setAuthChecked(true);
     });
+  }, []);
+
+  // Open the WebSocket as soon as the app loads. It stays open while the user moves between pages.
+  React.useEffect(() => {
+    connect();
   }, []);
 
   function login(name) {
