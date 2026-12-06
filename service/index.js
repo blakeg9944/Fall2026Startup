@@ -4,7 +4,8 @@ const bcrypt = require('bcryptjs');
 const uuid = require('uuid');
 const googleConfig = require('./googleConfig.json');
 const { searchPlaces, getPlaceDetails } = require('./googlePlaces');
-const { connect, users, reviews } = require('./database');
+const multer = require('multer');
+const { connect, users, reviews, photos } = require('./database');
 const { peerProxy, broadcast } = require('./peerProxy');
 
 // The Google key stays on the server. It is gitignored like dbConfig.json, and the browser only ever talks to /api/places.
@@ -28,6 +29,19 @@ const authCookieName = 'token';
 
 // Longest comment a review can have, so one request can't store an enormous string
 const maxCommentLength = 2000;
+
+// Largest photo accepted, so one upload can't fill the database
+const maxPhotoBytes = 2 * 1024 * 1024;
+
+// Uploads are held in memory just long enough to check them and save them in the database.
+// files: 1 and fields: 0 refuse anything beyond the one photo.
+const uploadPhoto = multer({ storage: multer.memoryStorage(), limits: { fileSize: maxPhotoBytes, files: 1, fields: 0 } }).single('photo');
+
+// multer reports problems through a callback. This turns it into a promise so the route can use await,
+// and so a failure further down the route is caught by Express instead of crashing the service.
+function receivePhoto(req, res) {
+  return new Promise((resolve, reject) => uploadPhoto(req, res, (err) => (err ? reject(err) : resolve())));
+}
 
 // The deployment runs the service on port 4000. A port can be passed on the command line to override it.
 const port = process.argv.length > 2 ? process.argv[2] : 4000;
@@ -163,6 +177,23 @@ apiRouter.get('/reviews/:id', async (req, res) => {
   res.send(review);
 });
 
+// Everyone can see a photo, because reviews are public. The id is a random UUID that is new for every upload,
+// so a browser can keep its copy forever. Replacing a photo gives the review a different URL.
+apiRouter.get('/photos/:id', async (req, res) => {
+  const photo = await photos.findOne({ id: req.params.id });
+  if (!photo) {
+    return res.status(404).send({ msg: 'Photo not found' });
+  }
+  res.set({
+    'Content-Type': photo.contentType,
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    // The bytes are checked on upload, and these headers make the browser treat them only as an image even if one slips through
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+  });
+  res.send(Buffer.from(photo.data.value()));
+});
+
 // Writing reviews requires a logged in user. The author comes from the token, never from the request body.
 apiRouter.post('/reviews', verifyAuth, async (req, res) => {
   const fields = pickReviewFields(req.body);
@@ -215,7 +246,63 @@ apiRouter.delete('/reviews/:id', verifyAuth, async (req, res) => {
   }
 
   await reviews.deleteOne({ id: review.id });
+  // A review's photo goes with it
+  await photos.deleteMany({ reviewId: review.id });
   broadcast({ type: 'review', action: 'deleted', review });
+  res.status(204).end();
+});
+
+// Attach one photo to a review, replacing the one it has. Only the review's author can do this.
+// The request is multipart/form-data with the image in a field named photo.
+apiRouter.put('/reviews/:id/photo', verifyAuth, async (req, res) => {
+  const review = await reviews.findOne({ id: req.params.id }, hideMongoId);
+  if (!review) {
+    return res.status(404).send({ msg: 'Review not found' });
+  }
+  if (review.userName !== req.user.userName) {
+    return res.status(403).send({ msg: 'You can only add photos to your own reviews' });
+  }
+
+  try {
+    await receivePhoto(req, res);
+  } catch (err) {
+    const tooBig = err.code === 'LIMIT_FILE_SIZE';
+    return res.status(tooBig ? 413 : 400).send({ msg: tooBig ? 'That photo is too large. The limit is 2 MB.' : 'Could not read that upload.' });
+  }
+  if (!req.file) {
+    return res.status(400).send({ msg: 'Choose a photo to upload.' });
+  }
+  // The type comes from the file's own first bytes. The name and Content-Type the browser sent are just claims.
+  const contentType = imageType(req.file.buffer);
+  if (!contentType) {
+    return res.status(415).send({ msg: 'Photos must be JPEG, PNG, or WebP images.' });
+  }
+
+  const photo = { id: uuid.v4(), reviewId: review.id, contentType, data: req.file.buffer };
+  await photos.insertOne(photo);
+  const update = { photos: [{ src: `/api/photos/${photo.id}`, alt: `Photo from ${review.userName}'s review` }] };
+  await reviews.updateOne({ id: review.id }, { $set: update });
+  // The old photo is removed only after the review points at the new one
+  await photos.deleteMany({ reviewId: review.id, id: { $ne: photo.id } });
+
+  const updated = { ...review, ...update };
+  broadcast({ type: 'review', action: 'updated', review: updated });
+  res.send(updated);
+});
+
+// Remove a review's photo. Only the author can.
+apiRouter.delete('/reviews/:id/photo', verifyAuth, async (req, res) => {
+  const review = await reviews.findOne({ id: req.params.id }, hideMongoId);
+  if (!review) {
+    return res.status(404).send({ msg: 'Review not found' });
+  }
+  if (review.userName !== req.user.userName) {
+    return res.status(403).send({ msg: 'You can only remove photos from your own reviews' });
+  }
+
+  await reviews.updateOne({ id: review.id }, { $set: { photos: [] } });
+  await photos.deleteMany({ reviewId: review.id });
+  broadcast({ type: 'review', action: 'updated', review: { ...review, photos: [] } });
   res.status(204).end();
 });
 
@@ -228,6 +315,16 @@ function pickReviewFields(body) {
 
   const valid = [fryer, grill, prep, menu, staff].every((answer) => answers.includes(answer)) && scores.includes(rating) && scores.includes(celiac) && scores.includes(sensitive) && typeof comments === 'string' && comments.length <= maxCommentLength;
   return valid ? { rating, fryer, grill, prep, menu, celiac, sensitive, staff, comments } : null;
+}
+
+// Works out what kind of image a file is from its first bytes, or returns null if it isn't one we accept
+function imageType(bytes) {
+  const startsWith = (...signature) => signature.every((byte, i) => bytes[i] === byte);
+  if (startsWith(0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (startsWith(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png';
+  // WebP is "RIFF", a 4 byte size, then "WEBP"
+  if (startsWith(0x52, 0x49, 0x46, 0x46) && bytes.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  return null;
 }
 
 // YYYY-MM-DD in the server's time zone
