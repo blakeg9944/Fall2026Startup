@@ -2,9 +2,10 @@ import React from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getPlaceDetails } from '../data/places';
 import { LocationMap } from './locationMap';
-import { getReviewsForRestaurant } from '../data/reviewStore';
+import { applyReviewEvent, getReviewsForRestaurant } from '../data/reviewStore';
+import { send, subscribe } from '../data/liveSocket';
 import { badgeClass, formatRating, reviewRating, summarize } from '../data/stats';
-import { timeAgo } from '../timeAgo';
+import { TimeAgo } from '../timeAgo';
 import './restaurant.css';
 
 const answerLabels = { yes: 'Yes', no: 'No', unsure: 'Unsure' };
@@ -18,16 +19,6 @@ const practiceRows = [
   { key: 'staff', label: 'Staff trained on celiac safety' },
 ];
 
-const fakeUsers = ['provo_foodie', 'celiac_sarah', 'glutenfree_mom3', 'mtn_biker_dave', 'user_42', 'byu_student'];
-
-// Stands in for a message arriving over the WebSocket
-function fakeEvent() {
-  const user = fakeUsers[Math.floor(Math.random() * fakeUsers.length)];
-  const rating = 1 + Math.floor(Math.random() * 5);
-  const text = Math.random() < 0.5 ? `${user} started writing a review` : `${user} posted a ${rating} / 5 review`;
-  return { id: crypto.randomUUID(), text, time: Date.now() };
-}
-
 export function Restaurant({ userName }) {
   const { id } = useParams();
   // undefined means still loading, null means the id doesn't match any restaurant
@@ -35,7 +26,8 @@ export function Restaurant({ userName }) {
   const [reviews, setReviews] = React.useState([]);
   // True when the service could not be reached or answered with an error
   const [loadFailed, setLoadFailed] = React.useState(false);
-  const [viewers, setViewers] = React.useState(7);
+  // null until the service has told us how many people are here
+  const [viewers, setViewers] = React.useState(null);
   const [events, setEvents] = React.useState([]);
 
   // Runs after the first render and again whenever the id in the URL changes
@@ -59,17 +51,38 @@ export function Restaurant({ userName }) {
     };
   }, [id]);
 
-  // Mock WebSocket: every few seconds the viewer count drifts and a fake event arrives.
-  // The cleanup function stops the timer when the user leaves or the id changes. Without it,
-  // every visit would leave another interval running and the feed would speed up.
+  // Live updates for this restaurant. It runs again when the id changes, so each page only hears about its own restaurant.
+  // The cleanup stops listening and tells the service this browser left, which lowers everyone else's viewer count.
   React.useEffect(() => {
+    let ignore = false;
+    setViewers(null);
     setEvents([]);
-    const timer = setInterval(() => {
-      // The updates take the previous value, because this callback only ever sees the state from the render it was created in
-      setViewers((count) => Math.max(1, count + Math.floor(Math.random() * 3) - 1));
-      setEvents((previous) => [fakeEvent(), ...previous].slice(0, 5));
-    }, 4000);
-    return () => clearInterval(timer);
+    const unsubscribe = subscribe({
+      // Runs on every connect, so a reconnect after a redeploy rejoins this restaurant and reloads anything that was missed
+      onOpen: () => {
+        send({ type: 'view', restaurantId: id });
+        getReviewsForRestaurant(id).then((loaded) => {
+          if (!ignore) setReviews(loaded);
+        });
+      },
+      onMessage: (message) => {
+        if (message.type === 'viewers' && message.restaurantId === id) {
+          setViewers(message.count);
+        }
+        if (message.type === 'review' && message.review.restaurantId === id) {
+          setReviews((previous) => applyReviewEvent(previous, message));
+          if (message.action === 'created') {
+            const text = `${message.review.userName} posted a ${formatRating(reviewRating(message.review))} review`;
+            setEvents((previous) => [{ id: message.review.id, text, time: Date.now() }, ...previous].slice(0, 5));
+          }
+        }
+      },
+    });
+    return () => {
+      ignore = true;
+      unsubscribe();
+      send({ type: 'view', restaurantId: null });
+    };
   }, [id]);
 
   // Worked out from the reviews on every render, so it is always in step with the table
@@ -190,9 +203,14 @@ export function Restaurant({ userName }) {
 
         <section className="gg-card" id="live-activity">
           <h3>Live activity</h3>
-          {/* Mocked with setInterval until the WebSocket service exists */}
           <p className="viewer-count">
-            <strong>{viewers === 1 ? '1 person is' : `${viewers} people are`}</strong> viewing this restaurant right now.
+            {viewers === null ? (
+              'Connecting to live updates...'
+            ) : (
+              <>
+                <strong>{viewers === 1 ? '1 person is' : `${viewers} people are`}</strong> viewing this restaurant right now.
+              </>
+            )}
           </p>
           {events.length === 0 ? (
             <p className="feed-empty">Waiting for activity...</p>
@@ -202,7 +220,7 @@ export function Restaurant({ userName }) {
                 <li key={event.id}>
                   <span>
                     {event.text}
-                    <time className="feed-time">{timeAgo(event.time)}</time>
+                    <TimeAgo time={event.time} />
                   </span>
                 </li>
               ))}
