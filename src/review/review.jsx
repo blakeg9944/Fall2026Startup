@@ -1,9 +1,11 @@
 import React from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { getPlaceDetails } from '../data/places';
-import { addReview, getReview, maxPhotoBytes, photoTypes, removePhoto, updateReview, uploadPhoto } from '../data/reviewStore';
+import { addReview, analyzePhoto, getReview, maxCommentLength, maxPhotoBytes, photoTypes, removePhoto, updateReview, uploadPhoto } from '../data/reviewStore';
 import { subscribe, send } from '../data/liveSocket';
 import { staffAnswer } from '../data/stats';
+import { kitchenFlags, parseAnalysis } from './aiAnalysis';
+import { AiPanel } from './aiPanel';
 import './review.css';
 
 const practiceQuestions = [
@@ -126,6 +128,47 @@ export function Review({ userName }) {
   const [saving, setSaving] = React.useState(false);
   const photoInput = React.useRef(null);
 
+  // The AI's answer about the photo: idle, analyzing while text streams in, done, or error
+  const [analysis, setAnalysis] = React.useState({ status: 'idle', text: '' });
+  // Lets a new photo, a second click, or leaving the page stop the answer that is still streaming
+  const analysisAbort = React.useRef(null);
+  React.useEffect(() => () => analysisAbort.current?.abort(), []);
+
+  function resetAnalysis() {
+    analysisAbort.current?.abort();
+    setAnalysis({ status: 'idle', text: '' });
+  }
+
+  // Sends the chosen photo (or the one the review already has) to the AI and shows the answer as it is written
+  async function askAI() {
+    analysisAbort.current?.abort();
+    const controller = new AbortController();
+    analysisAbort.current = controller;
+    setAnalysis({ status: 'analyzing', text: '' });
+    try {
+      // When editing without a new photo, fetch the saved one so it can be sent the same way
+      const file = photo ?? (await (await fetch(existingPhoto.src, { signal: controller.signal })).blob());
+      const text = await analyzePhoto(file, (soFar) => setAnalysis({ status: 'analyzing', text: soFar }), controller.signal);
+      setAnalysis({ status: 'done', text });
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        setAnalysis({ status: 'error', text: err.message });
+      }
+    }
+  }
+
+  // The finished answer split into parts, and the kitchen questions it touches on. Nothing is split while text is still
+  // streaming in, so the checkboxes don't reset on every new word.
+  const parsedAnalysis = React.useMemo(() => (analysis.status === 'done' ? parseAnalysis(analysis.text) : null), [analysis]);
+  const aiFlags = React.useMemo(() => (parsedAnalysis ? kitchenFlags(parsedAnalysis) : new Set()), [parsedAnalysis]);
+
+  // Brings a flagged kitchen question into view and puts the keyboard on it
+  function showFlaggedQuestion(field) {
+    const select = document.getElementById(field);
+    select.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    select.focus({ preventScroll: true });
+  }
+
   // Load the saved review and fill the form with it, and again if the review being edited changes
   React.useEffect(() => {
     let ignore = false;
@@ -160,6 +203,8 @@ export function Review({ userName }) {
     const file = e.target.files[0];
     setPhotoError('');
     setPhoto(null);
+    // An answer about the old photo would be wrong for the new one
+    resetAnalysis();
     if (!file) {
       return;
     }
@@ -297,6 +342,8 @@ export function Review({ userName }) {
               <div key={field}>
                 <label htmlFor={field} className="form-label">
                   {label}
+                  {/* The AI only points here. Picking the answer is up to the reviewer, who heard it from the kitchen. */}
+                  {aiFlags.has(field) && <span className="ai-flag">✨ AI flagged this. Did you ask?</span>}
                 </label>
                 <select className="form-select" id={field} name={field} value={form[field]} onChange={(e) => update(field, e.target.value)}>
                   <option value="yes">Yes</option>
@@ -339,7 +386,7 @@ export function Review({ userName }) {
             <label htmlFor="comments" className="form-label">
               Tell other diners what happened
             </label>
-            <textarea className="form-control" id="comments" name="comments" rows={6} maxLength={2000} value={form.comments} onChange={(e) => update('comments', e.target.value)} placeholder="What did you order? Did you ask about cross-contamination? How did you feel afterward?" />
+            <textarea className="form-control" id="comments" name="comments" rows={6} maxLength={maxCommentLength} value={form.comments} onChange={(e) => update('comments', e.target.value)} placeholder="What did you order? Did you ask about cross-contamination? How did you feel afterward?" />
           </div>
 
           <label htmlFor="photo" className="form-label">
@@ -362,6 +409,10 @@ export function Review({ userName }) {
             <p className="text-danger" role="alert">
               {photoError}
             </p>
+          )}
+
+          {(photo || (existingPhoto && !removeExisting)) && (
+            <AiPanel analysis={analysis} parsed={parsedAnalysis} flags={aiFlags} onAsk={askAI} comments={form.comments} onCommentsChange={(comments) => update('comments', comments)} onShowFlag={showFlaggedQuestion} />
           )}
         </fieldset>
 

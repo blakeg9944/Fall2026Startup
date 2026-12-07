@@ -31,6 +31,9 @@ export async function deleteReview(id) {
   await writeJson(`/api/reviews/${encodeURIComponent(id)}`, 'DELETE');
 }
 
+// Longest comment the service accepts
+export const maxCommentLength = 2000;
+
 // Largest photo the service accepts, and the types it accepts. The service checks both again, so these only give quick feedback.
 export const maxPhotoBytes = 2 * 1024 * 1024;
 export const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
@@ -45,6 +48,36 @@ export async function uploadPhoto(reviewId, file) {
 
 export async function removePhoto(reviewId) {
   await sendRequest(`/api/reviews/${encodeURIComponent(reviewId)}/photo`, { method: 'DELETE' });
+}
+
+// Asks AI where gluten could hide in a photo. The service streams the answer as plain text, so onText is called
+// with the whole answer so far each time more arrives. Pass an AbortSignal to stop early. Throws an Error with a message
+// to show the user when the request fails.
+export async function analyzePhoto(file, onText, signal) {
+  const body = new FormData();
+  body.append('photo', file);
+  let response;
+  try {
+    response = await fetch('/api/analyze-photo', { method: 'POST', body, signal });
+  } catch (err) {
+    if (err.name === 'AbortError') throw err;
+    throw new Error('Could not reach the server. Please try again.');
+  }
+  if (!response.ok) {
+    const result = await response.json().catch(() => null);
+    throw new Error(result?.msg ?? 'Something went wrong. Please try again.');
+  }
+
+  // Read the body piece by piece instead of waiting for all of it. TextDecoderStream turns the bytes into text,
+  // and keeps a character that was split across two pieces together.
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text;
+    text += value;
+    onText(text);
+  }
 }
 
 // Applies a review message from the WebSocket to a list of reviews and returns the new list.

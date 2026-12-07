@@ -117,3 +117,164 @@
   border-radius: var(--gg-radius);
   margin-bottom: var(--space-2);
 }
+
+/* ---------- Ask AI about the photo ---------- */
+
+.ai-panel {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--gg-border-light);
+  border-radius: var(--gg-radius);
+  background-color: var(--gg-stripe);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.ai-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+/* A gradient button so the AI feature stands apart from the form's ordinary green buttons */
+.btn-ai {
+  color: #fff;
+  font-weight: 600;
+  border: none;
+  background: linear-gradient(120deg, var(--gg-green), #6a5acd);
+  background-size: 200% 100%;
+  transition: background-position 0.4s;
+}
+
+.btn-ai:hover,
+.btn-ai:focus-visible {
+  color: #fff;
+  background-position: 100% 0;
+}
+
+.btn-ai:disabled {
+  color: #fff;
+  opacity: 0.8;
+  animation: ai-shimmer 1.2s linear infinite;
+}
+
+/* The answer keeps the model's line breaks and bullets as written */
+.ai-answer {
+  white-space: pre-wrap;
+  line-height: 1.55;
+  padding: var(--space-3) var(--space-4);
+  background-color: #fff;
+  border-radius: var(--gg-radius);
+  border-left: 4px solid var(--gg-green);
+}
+
+/* A blinking cursor at the end of the text while the AI is still writing */
+.ai-typing::after {
+  content: '▍';
+  margin-left: 1px;
+  color: var(--gg-green);
+  animation: ai-blink 1s steps(1) infinite;
+}
+
+/* The finished answer, split into a checklist. Its own markup handles the layout, so the line breaks don't need keeping. */
+.ai-structured {
+  white-space: normal;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.ai-structured p {
+  margin: 0;
+}
+
+.ai-section-title {
+  font-weight: 600;
+  color: var(--gg-green-dark);
+  margin-bottom: var(--space-1) !important;
+}
+
+/* The title runs into the dish name on the same line */
+.ai-dish .ai-section-title {
+  display: inline;
+}
+
+.ai-finding {
+  margin-bottom: var(--space-1);
+}
+
+.ai-finding .form-check-input:checked {
+  background-color: var(--gg-green);
+  border-color: var(--gg-green);
+}
+
+.ai-questions ul {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.ai-note {
+  font-weight: 400;
+  font-size: 0.85rem;
+  color: var(--bs-secondary-color);
+}
+
+/* "This touches on 2 kitchen questions above: fryer, grill" */
+.ai-flags {
+  font-size: 0.9rem;
+}
+
+.ai-flag-link {
+  padding: 0;
+  border: 0;
+  vertical-align: baseline;
+  font-size: inherit;
+  color: var(--gg-green-dark);
+  font-weight: 600;
+}
+
+/* The tag on a kitchen question the AI's answer touched on */
+.ai-flag {
+  display: block;
+  width: fit-content;
+  margin-top: var(--space-1);
+  padding: 0.1rem var(--space-2);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(120deg, var(--gg-green), #6a5acd);
+}
+
+.ai-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+@keyframes ai-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@keyframes ai-shimmer {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+
+/* Skip the motion for people who have asked their system for less of it */
+@media (prefers-reduced-motion: reduce) {
+  .btn-ai:disabled,
+  .ai-typing::after {
+    animation: none;
+  }
+}
