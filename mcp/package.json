@@ -1,0 +1,15 @@
+{
+  "name": "glutenguard-mcp",
+  "version": "1.0.0",
+  "description": "A read-only MCP server that lets Claude look up GlutenGuard restaurant reviews",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}
