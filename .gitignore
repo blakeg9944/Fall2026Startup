@@ -23,6 +23,7 @@ npm-debug.log*
 .vscode/
 .idea/
 
-# Database and Google API credentials
+# Database, Google, and OpenAI API credentials
 service/dbConfig.json
 service/googleConfig.json
+service/openaiConfig.json

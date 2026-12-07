@@ -7,6 +7,7 @@ const { searchPlaces, getPlaceDetails } = require('./googlePlaces');
 const multer = require('multer');
 const { connect, users, reviews, photos } = require('./database');
 const { peerProxy, broadcast } = require('./peerProxy');
+const { analysisAvailable, streamDishAnalysis } = require('./dishAnalysis');
 
 // The Google key stays on the server. It is gitignored like dbConfig.json, and the browser only ever talks to /api/places.
 // Warn at startup so a missing key shows up in the logs right away instead of as a failed search later.
@@ -304,6 +305,60 @@ apiRouter.delete('/reviews/:id/photo', verifyAuth, async (req, res) => {
   await photos.deleteMany({ reviewId: review.id });
   broadcast({ type: 'review', action: 'updated', review: { ...review, photos: [] } });
   res.status(204).end();
+});
+
+// Asks an AI model where gluten could hide in a photo of a dish or menu. The photo isn't saved, so this works before a review exists.
+// Logged in users only, since every call costs money. The request is multipart/form-data with the image in a field named photo,
+// checked the same way as review photos. The answer is plain text streamed as the model writes it, so the page can show it live.
+apiRouter.post('/analyze-photo', verifyAuth, async (req, res) => {
+  if (!analysisAvailable()) {
+    return res.status(503).send({ msg: 'Photo analysis is not set up on this server.' });
+  }
+  try {
+    await receivePhoto(req, res);
+  } catch (err) {
+    const tooBig = err.code === 'LIMIT_FILE_SIZE';
+    return res.status(tooBig ? 413 : 400).send({ msg: tooBig ? 'That photo is too large. The limit is 2 MB.' : 'Could not read that upload.' });
+  }
+  if (!req.file) {
+    return res.status(400).send({ msg: 'Choose a photo to analyze.' });
+  }
+  const contentType = imageType(req.file.buffer);
+  if (!contentType) {
+    return res.status(415).send({ msg: 'Photos must be JPEG, PNG, or WebP images.' });
+  }
+
+  const stream = streamDishAnalysis(req.file.buffer, contentType);
+  // Stop paying for an answer nobody is waiting for, such as when the user leaves the page
+  res.on('close', () => {
+    if (!res.writableEnded) stream.abort();
+  });
+  // The first piece of text sends the headers. Until then a failure can still be answered with a normal error.
+  function send(text) {
+    if (!res.headersSent) {
+      res.set({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    }
+    res.write(text);
+  }
+  stream.on('response.output_text.delta', (event) => send(event.delta));
+  // If the model declines, its explanation streams as a refusal instead of normal text. Show it either way.
+  stream.on('response.refusal.delta', (event) => send(event.delta));
+
+  try {
+    const response = await stream.finalResponse();
+    if (response.status === 'incomplete') {
+      send('\n\nThe answer was cut short. Try again in a moment.');
+    }
+    res.end();
+  } catch (ex) {
+    if (stream.aborted) return;
+    // The details go to the logs only, because they can mention the key setup
+    console.log(ex.message);
+    if (!res.headersSent) {
+      return res.status(502).send({ msg: 'Photo analysis is unavailable right now.' });
+    }
+    res.end('\n\nThe answer was cut off. Try again in a moment.');
+  }
 });
 
 // Copies only the editable fields from a request body, or returns null if any are invalid.
