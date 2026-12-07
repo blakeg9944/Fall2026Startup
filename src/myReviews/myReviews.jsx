@@ -180,7 +180,9 @@ export function MyReviews({ userName, onLogout }) {
                     {review.photos.length > 0 && (
                       <div className="photo-row">
                         {review.photos.map((photo, i) => (
-                          <img key={i} src={photo.src} alt={photo.alt} />
+                          <a key={i} href={photo.src} target="_blank" rel="noreferrer">
+                            <img src={photo.src} alt={photo.alt} loading="lazy" />
+                          </a>
                         ))}
                       </div>
                     )}

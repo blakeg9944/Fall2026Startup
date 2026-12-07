@@ -257,7 +257,15 @@ export function Restaurant({ userName }) {
                         <span className={`rating-badge ${badgeClass(reviewRating(review))}`}>{formatRating(reviewRating(review))}</span>
                       </td>
                       <td className={`answer-${review.fryer}`}>{answerLabels[review.fryer]}</td>
-                      <td className="review-text">{review.comments}</td>
+                      <td className="review-text">
+                        {review.comments}
+                        {/* A click opens the full size photo in a new tab */}
+                        {review.photos?.map((photo) => (
+                          <a key={photo.src} className="review-photo" href={photo.src} target="_blank" rel="noreferrer">
+                            <img src={photo.src} alt={photo.alt} loading="lazy" />
+                          </a>
+                        ))}
+                      </td>
                       <td>{review.date}</td>
                     </tr>
                   ))}

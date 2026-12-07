@@ -175,6 +175,21 @@
   color: var(--gg-muted);
 }
 
+/* A photo from a review, shown small under its comment */
+.review-photo {
+  display: block;
+  margin-top: var(--space-2);
+}
+
+.review-photo img {
+  display: block;
+  width: 7.5rem;
+  height: 5.5rem;
+  object-fit: cover;
+  border-radius: 0.5rem;
+  box-shadow: var(--gg-shadow);
+}
+
 /* Let grid columns shrink so the reviews table scrolls instead of overflowing */
 .restaurant-grid > * {
   min-width: 0;
