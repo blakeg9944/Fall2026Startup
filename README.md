@@ -178,6 +178,43 @@ The restaurant data and the Browse map now come from Google.
 - **Browse map:** `src/browse/reviewMap.jsx` draws an interactive Google map with one pin for each reviewed restaurant. Clicking a pin opens its name and a **View reviews** button that goes to the restaurant page. `src/data/googleMaps.js` loads the script once.
 - **Reviewer-chosen rating:** a review now has its own 1 to 5 `rating`, chosen on the review form, instead of an average of the two confidence answers.
 
+## 🚀 AI features (added for the final demo)
+
+### Ask AI about a photo
+
+On the review form, after choosing a photo, **✨ Ask AI about this dish** sends it to `POST /api/analyze-photo`. The service (`service/dishAnalysis.js`) asks an OpenAI vision model where gluten could hide and what to ask the server, and streams the answer back as it is written. The answer becomes a checklist: the reviewer ticks the findings worth sharing and adds them to their comments in one short line, and the kitchen questions the answer touches on (fryer, grill, prep area, menu) get an **AI flagged this** tag. The AI never answers those questions or calls a dish safe, because a photo can't show cross-contamination.
+
+- Logged-in users only, since every call costs money. The photo gets the same size and file-type checks as review photos and isn't saved.
+- The OpenAI key is in the gitignored `service/openaiConfig.json` (`{ "apiKey": "...", "model": "gpt-5.6-terra" }`) and never reaches the browser.
+
+### MCP server: ask Claude about GlutenGuard reviews
+
+`mcp/server.js` is a [Model Context Protocol](https://modelcontextprotocol.io) server. Claude Desktop starts it and can then answer questions like *"Where can I eat gluten-free safely in Provo?"* from real GlutenGuard reviews. It calls the same public API the website uses, at [startup.glutenguard.click](https://startup.glutenguard.click) by default.
+
+| Tool | What it does |
+| --- | --- |
+| `search_restaurants` | Searches restaurants by name or address and shows how many GlutenGuard reviews each has |
+| `get_restaurant_safety` | One restaurant's safety profile: rating, fryer/grill/prep/menu answers, staff, confidence, and the latest comments |
+| `list_reviewed_restaurants` | Every reviewed restaurant, highest rated first |
+| `recent_reviews` | The newest reviews across the site |
+
+Every tool is read-only. There is no tool for writing reviews, because an AI posting safety reviews under someone's name would be a bad idea, and it means the server never needs a login.
+
+**Setup:** run `npm install` in `mcp/`, then add this to Claude Desktop's config (`~/Library/Application Support/Claude/claude_desktop_config.json`) and restart Claude Desktop. Use the full path to `node` (`which node`), since Claude Desktop doesn't load your shell's PATH.
+
+```json
+{
+  "mcpServers": {
+    "glutenguard": {
+      "command": "/full/path/to/node",
+      "args": ["/full/path/to/Fall2026Startup/mcp/server.js"]
+    }
+  }
+}
+```
+
+Add `"env": { "GLUTENGUARD_URL": "http://localhost:4000" }` to use a local copy of the service instead. `node mcp/test-client.js` starts the server and calls every tool without Claude Desktop.
+
 ## 🚀 DB deliverable
 
 For this deliverable I did the following. I checked the box `[x]` and added a description for things I completed.
