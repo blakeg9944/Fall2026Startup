@@ -206,6 +206,13 @@ footer a:hover {
   color: var(--gg-green-light);
 }
 
+/* The sample data note under the footer row. Small and dimmer so it doesn't compete with the links. */
+footer .footer-note {
+  margin-top: var(--space-2);
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
 /* ---------- Shared components ---------- */
 
 .gg-card {

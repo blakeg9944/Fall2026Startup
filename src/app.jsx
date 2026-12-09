@@ -104,6 +104,9 @@ export default function App() {
             <p>Blake Gertsch</p>
             <a href="https://github.com/blakeg9944/Fall2026Startup">GitHub Repository</a>
           </div>
+          <div className="container">
+            <p className="footer-note">Most reviews here are sample data for a class demo.</p>
+          </div>
         </footer>
       </div>
     </BrowserRouter>
