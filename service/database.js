@@ -4,7 +4,8 @@ const config = require('./dbConfig.json');
 // The credentials come from dbConfig.json, which is gitignored and uploaded to the server by deployService.sh
 const url = `mongodb+srv://${config.userName}:${config.password}@${config.hostname}`;
 const client = new MongoClient(url);
-const db = client.db('glutenguard');
+// GLUTENGUARD_DB picks another database on the same cluster, such as a local preview copy. The live site doesn't set it.
+const db = client.db(process.env.GLUTENGUARD_DB || 'glutenguard');
 
 // Collections are created the first time a document is inserted into them
 const users = db.collection('users');

@@ -27,3 +27,6 @@ npm-debug.log*
 service/dbConfig.json
 service/googleConfig.json
 service/openaiConfig.json
+
+# Demo data backups hold password hashes
+scripts/demo-seed/backups/
