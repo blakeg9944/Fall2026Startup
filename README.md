@@ -231,9 +231,21 @@ For this deliverable I did the following. I checked the box `[x]` and added a de
 
 For this deliverable I did the following. I checked the box `[x]` and added a description for things I completed.
 
-- [ ] I completed the prerequisites for this deliverable (Simon deployed, GitHub link, Git commits)
-- [ ] **Backend listens for WebSocket connection** - I did not complete this part of the deliverable.
-- [ ] **Frontend makes WebSocket connection** - I did not complete this part of the deliverable.
-- [ ] **Data sent over WebSocket connection** - I did not complete this part of the deliverable.
-- [ ] **WebSocket data displayed** - I did not complete this part of the deliverable.
-- [ ] **Application is fully functional** - I did not complete this part of the deliverable.
+- [X] I completed the prerequisites for this deliverable (Simon deployed, GitHub link, Git commits). Simon WebSocket is deployed to [simon.glutenguard.click](https://simon.glutenguard.click). The startup is deployed to [startup.glutenguard.click](https://startup.glutenguard.click) with `deployService.sh`. The GitHub link is in the home page hero and every page's footer. I made 15 commits over three days (Dec 5 to 7), one feature per commit. What I learned is in the Startup WebSocket section of [notes.md](notes.md).
+- [X] **Backend listens for WebSocket connection** - `service/peerProxy.js` creates a `WebSocketServer` from the `ws` package on the same HTTP server Express uses, on the path `/ws`, so HTTP and WebSocket share port 4000. Every 10 seconds the server pings each connection and drops any that didn't answer the last ping, so a closed laptop or lost phone signal doesn't stay counted as a viewer. Messages over 1 KB are refused, and every socket has an `error` listener so one bad message can't crash the service. In development, `vite.config.js` proxies `/ws` to the service with `ws: true`.
+- [X] **Frontend makes WebSocket connection** - `src/data/liveSocket.js` opens one connection when the app loads, shared by every page. It uses `wss` on the https site and `ws` on localhost, and reconnects every 3 seconds if the connection drops, for example during a redeploy. Pages call `subscribe()` inside a `useEffect`, and its return value is the cleanup that stops listening when the user leaves the page. After every reconnect, pages rejoin their restaurant and reload their reviews, so nothing missed while offline is lost.
+- [X] **Data sent over WebSocket connection** - Messages go both ways as JSON objects with a `type`:
+  - **Server to browser, `review`:** after a review is created, edited, or deleted through the REST endpoints, the server broadcasts it to every connected browser with `action: 'created' | 'updated' | 'deleted'`. It is sent only after the database write and the login and ownership checks succeed, so a browser can't fake a review over the socket.
+  - **Browser to server, `view`:** a restaurant page sends the restaurant's ID when it opens and `null` when the user leaves.
+  - **Server to browser, `viewers`:** whenever someone joins or leaves a restaurant, everyone on that restaurant's page gets the new count. The server does the counting.
+  - **Browser to server, `writing`:** opening the review form for a new review tells the server, which tells everyone else viewing that restaurant. It is limited to one every 15 seconds per connection, and the restaurant ID is checked.
+- [X] **WebSocket data displayed** - Three pages show live data without a refresh:
+  - **Restaurant:** "N people are viewing this restaurant right now" from the server's count. A Live activity feed shows "Someone started writing a review" and "name posted a 4 / 5 review". New, edited, and deleted reviews update the Reviews table, the rating badge, and the kitchen-practice percentages right away.
+  - **Browse Reviews:** the Recent activity feed shows "name reviewed Restaurant" for each new review, and the reviewed restaurants table and map pins update with it.
+  - **My Reviews:** the "New reviews where you've reviewed" panel shows when someone else reviews a restaurant you've reviewed. Your own review list also updates when you write, edit, or delete a review in another tab.
+- [X] **Application is fully functional** - Every mock is gone. The three fake `setInterval` feeds (random viewer counts, made-up users, fake "marked helpful" notifications) are replaced by the live data above. The unused `seedData.js` and placeholder image were deleted. The photo picker on the review form used to save nothing, so I built photo upload:
+  - **Saving:** a review can have one JPEG, PNG, or WebP photo up to 2 MB. It is uploaded with `multer` to `PUT /api/reviews/:id/photo` and stored in a MongoDB `photos` collection.
+  - **Checks:** only the review's author can add, replace, or remove it. The server checks the file's real type from its first bytes, not its name. Deleting a review deletes its photo.
+  - **Display:** photos show on the restaurant page and My Reviews, and they appear and disappear live over the WebSocket like any other review change.
+
+**Tested on the live site:** two `wss://startup.glutenguard.click/ws` connections viewing the same restaurant saw the viewer count go from 1 to 2, and the new photo endpoint answered.
